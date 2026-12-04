@@ -19,6 +19,10 @@ The format of this document is is:
  * Undefined Behavior Definition (taken from Annex J.2)
  * Example(s)
 
+## Extraction
+
+The code examples in this document can be extracted to invidious C files using the code from [the following repository](https://github.com/sei-svishnubhatla/markdown-code-extractor/tree/main).
+
 ## Legal Issues
 
 This material is currently covered by a CC-BY license.
