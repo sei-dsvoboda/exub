@@ -336,23 +336,7 @@ Reviewers: svoboda
 
 ### 18\. An lvalue does not designate an object when evaluated (6.3.3.1).
 
-``` c
-void func(void) {
-  int *p;
-  {
-    int i = 1;
-    p = &i;
-    *p = 2;  // ok
-  }
-  *p = 3;    // Undefined Behavior
-
-  int a[10];
-  a[1] = 4;  // ok
-  a[10] = 5; // Undefined Behavavior
-}
-```
-
-Reviewers: svoboda, UBSG
+Ghost UB [N3882](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3882.htm)
 
 ### 19\. A non-array lvalue with an incomplete type is used in a context that requires the value of the designated object (6.3.3.1).
 
@@ -391,18 +375,7 @@ Reviewers: svoboda
 
 ### 22\. An attempt is made to use the value of a void expression, or an implicit or explicit conversion (except to void) is applied to a void expression (6.3.3.2).
 
-``` c
-void f(int x) {
-  printf("x is %d\n", x);
-}
-
-void *p = (void *) f;
-int (*g)(int) = p;
-int y = g(123);   // Undefined Behavior
-printf("y is %d\n", y);
-```
-
-Reviewers: svoboda, dave.banham
+Ghost UB [N3409](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3409.pdf)
 
 ### 23\. Conversion of a pointer to an integer type produces a value outside the range that can be represented (6.3.3.3).
 
@@ -866,72 +839,19 @@ Reviewers: svoboda
 
 ### 52\. An expression that is required to be an integer constant expression does not have an integer type; has operands that are not integer constants, named constants, compound literal constants, enumeration constants, character constants, predefined constants, sizeof expressions whose results are integer constants, alignof expressions, or immediately-cast floating constants; or contains casts (outside operands to sizeof and alignof operators) other than conversions of arithmetic types to integer types (6.6).
 
-EXTENDED COMPILABLE EXAMPLE: Consider a platform that accepts floating-point constants to be used in constant integer expressions.
-
-``` c
-enum people {
-  Tom=1.0,           // Undefined Behavior
-  Dick=2,
-  Harry=3
-};
-
-struct s {
-  int bit:1;
-  int two_bits:2.5;  // Undefined Behavior
-  int all_the_bits;
-};
-```
-
-Reviewers: svoboda
-
-Note: This UB has been eliminated by [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm).
+Ghost UB [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm)
 
 ### 53\. A constant expression in an initializer is not, or does not evaluate to, one of the following: a named constant, a compound literal constant, an arithmetic constant expression, a null pointer constant, an address constant, or an address constant for a complete object type plus or minus an integer constant expression (6.6).
 
-EXTENDED COMPILABLE EXAMPLE: Consider a platform that allows function calls to be used in constant integer expressions.
-
-``` c
-int square(int x) {
-  return x*x;
-}
-
-enum people {
-  Tom=1,
-  Dick=2,
-  Harry=square(2)           // Undefined Behavior
-};
-
-struct s {
-  int bit:1;
-  int two_bits:square(2);   // Undefined Behavior
-  int all_the_bits;
-};
-```
-
-Reviewers: svoboda
-
-Note: This UB has been eliminated by [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm).
+Ghost UB [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm)
 
 ### 54\. An arithmetic constant expression does not have arithmetic type; has operands that are not integer constants, floating constants, named and compound literal constants of arithmetic type, character constants, predefined constants, sizeof expressions whose results are integer constants, or alignof expressions; or contains casts (outside operands to sizeof or alignof operators) other than conversions of arithmetic types to arithmetic types (6.6).
 
-EXTENDED COMPILABLE EXAMPLE: Consider a platform that allows string literals to be used in constant arithmetic expressions.
-
-``` c
-float f = "Hello, world!";   // Undefined Behavior
-```
-
-Reviewers: svoboda
-
-Note: This UB has been eliminated by [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm).
+Ghost UB [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm)
 
 ### 55\. The value of an object is accessed by an array-subscript \[\], member-access . or ->, address &, or indirection \* operator or a pointer cast in creating an address constant (6.6).
 
-``` c
-const int primes[] = {2, 3, 5, 7};
-const int *first_odd_prime = &(primes[1]); // Undefined Behavior
-```
-
-Reviewers: svoboda
+Ghost UB [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm)
 
 ### 56\. An identifier for an object is declared with no linkage and the type of the object is incomplete after its declarator, or after its init-declarator if it has an initializer (6.7).
 
@@ -993,9 +913,7 @@ Reviewers: svoboda
 
 ### 60\. When the complete type is needed, an incomplete structure or union type is not completed in the same scope by another declaration of the tag that defines the content (6.7.3.4).
 
-Reviewers:
-
-Note: This UB has been eliminated by [N3244](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3244.pdf).
+Ghost UB [N3244](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3244.pdf)
 
 ### 61\. An attempt is made to modify an object defined with a const-qualified type through use of an lvalue with non-const-qualified type (6.7.4).
 
@@ -1051,18 +969,7 @@ Reviewers: uecker, svoboda, j.myers
 
 ### 64\. Two qualified types that are required to be compatible do not have the identically qualified version of a compatible type (6.7.4).
 
-``` c
-const struct s { int mem; } cs = { 1 };
-typedef int A[2][3];
-const A a = {{4, 5, 6}, {7, 8, 9}}; // array of array of const int
-int *pi;
-const int *pci;
-pi = &cs.mem;  // Undefined Behavior: violates type constraints for =
-pci = &cs.mem; // valid
-pi = a[0];     // Undefined Behavior: a[0] has type "const int *"
-```
-
-Reviewers: svoboda
+Ghost UB [N3484](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3484.pdf)
 
 ### 65\. An object which has been modified is accessed through a restrict-qualified pointer to a const-qualified type, or through a restrict-qualified pointer and another pointer that are not both based on the same object (6.7.4.2).
 
@@ -1148,15 +1055,7 @@ Reviewers: svoboda
 
 ### 71\. Two pointer types that are required to be compatible are not identically qualified, or are not pointers to compatible types (6.7.7.2).
 
-``` c
-int i = 1, j = 2;
-const int *cp = &i; // *cp is constant
-int *ncp = &j;      // *ncp is modifiable
-ncp = cp;           // Undefined Behavior: violates modifiable lvalue constraint for =
-cp = ncp;           // valid
-```
-
-Reviewers: svoboda
+Ghost UB [N3742](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3742.pdf)
 
 ### 72\. The size expression in an array declaration is not a constant expression and evaluates at program execution time to a nonpositive value (6.7.7.3).
 
@@ -1221,29 +1120,7 @@ Reviewers: svoboda
 
 ### 76\. In a context requiring two function types to be compatible, they do not have compatible return types, or their parameters disagree in use of the ellipsis terminator or the number and type of parameters (after default argument promotion, when there is no parameter type list) (6.7.7.4).
 
-``` c
-void fi(int *a) {
-  (*a)++;
-}
-
-void fl(long *a) {
-  (*a)++;
-}
-
-int repeat(void f(), int *a) {
-  f(a);
-  f(a);
-  f(a);
-}
-
-int main (void) {
-  int x = 1;
-  repeat(fi, &x); // Undefined Behavior
-  return 0;
-}
-```
-
-Reviewers: svoboda
+Ghost UB [N3484](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3484.pdf)
 
 ### 77\. The value of an unnamed member of a structure or union is used (6.7.11).
 
@@ -1259,9 +1136,7 @@ Note: This UB has been eliminated by [N3246](https://www.open-std.org/jtc1/sc22/
 
 ### 79\. The initializer for a structure or union object is neither an initializer list nor a single expression that has compatible structure or union type (6.7.11).
 
-Reviewers:
-
-Note: This UB has been eliminated by [N3246](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3346.pdf).
+Ghost UB [N3246](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3346.pdf)
 
 ### 80\. The initializer for an aggregate or union, other than an array initialized by a string literal, is not a brace-enclosed list of initializers for its elements or members (6.7.11).
 
@@ -1305,26 +1180,7 @@ Reviewers: svoboda
 
 ### 83\. A function that accepts a variable number of arguments is defined without a parameter type list that ends with the ellipsis notation (6.9.2).
 
-``` c
-// In file1.c:
-int add(int first, int second) {
-  return first + second;
-}
-
-
-// In file2.c:
-#include <stdio.h>
-
-int add(int first, int second, ...);
-
-int main (void) {
-  int result = add(2, 3, 5, 7, 11, -1);   // Undefined Behavior
-  printf("Sum is %d\n", result);
-  return 0;
-}
-```
-
-Reviewers: svoboda
+Ghost UB [N3842](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3842.pdf)
 
 ### 84\. The } that terminates a function is reached, and the value of the function call is used by the caller (6.9.2).
 
@@ -3054,64 +2910,11 @@ Reviewers: svoboda
 
 ### 185\. The value of the object allocated by the malloc function is used (7.24.4.7).
 
-``` c
-#include <stdio.h>
-#include <stdlib.h>
-
-unsigned char *p = malloc(10);
-if (p != NULL) {
-  printf("p[0] is %c\n", p[0]);  // Undefined Behavior
-}
-```
-
-Reviewers: svoboda, j.myers
+Ghost UB [N3448](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3448.htm)
 
 ### 186\. The values of any bytes in a new object allocated by the realloc function beyond the size of the old object are used (7.24.4.8).
 
-``` c
-#include <stdlib.h>
-#include <stdio.h>
-
-enum { OLD_SIZE = 10, NEW_SIZE = 20 };
-
-int *resize_array(int *array, size_t count) {
-  if (0 == count) {
-    return 0;
-  }
-
-  int *ret = realloc(array, count * sizeof(int));
-  if (!ret) {
-    free(array);
-    return 0;
-  }
-
-  return ret;
-}
-
-void func(void) {
-  int *array = malloc(OLD_SIZE * sizeof(int));
-  if (NULL == array) {
-    // Handle Error
-  }
-
-  for (size_t i = 0; i < OLD_SIZE; ++i) {
-    array[i] = i;
-  }
-
-  array = resize_array(array, NEW_SIZE);
-  if (NULL == array) {
-    // Handle Error
-  }
-
-  for (size_t i = 0; i < NEW_SIZE; ++i) {
-    printf("%d ", array[i]);  // Undefined Behavior on new array members
-  }
-}
-```
-
-Cite: CERT C Rule EXP33-C 5th NCCE 4.3.11
-
-Reviewers: svoboda
+Ghost UB [N3448](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3448.htm)
 
 ### 187\. The program calls the exit or quick\_exit function more than once, or calls both functions (7.24.5.4, 7.24.5.7).
 
