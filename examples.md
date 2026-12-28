@@ -100,7 +100,9 @@ void init_flag(void) {
   flag = false;
 }
 
-// This function has a data race in the access of flag
+// This function has a data race in the access of flag.
+// This data race can be triggered by two threads invoking toggle_flag
+// or one thread invoking toggle_flag while another thread invokes get_flag
 // It also has a race condition in the read/modify/write sequence
 // that is independent of the data race.
 void toggle_flag(void) {
@@ -197,7 +199,7 @@ Reviewers: svoboda
 const char *p;
 void dont_do_this(void) {
   const char c_str[] = "This will change";
-  p = c_str; // Undefined Behavior if p subsequently read
+  p = c_str;
 }
 
 void innocuous(void) {
@@ -208,7 +210,9 @@ void innocuous(void) {
 int main(void) {
   dont_do_this();
   innocuous();
-  puts(p);  // On some platforms, this will print "Surprise, surprise"
+  if (p == NULL) { // Undefined Beheavior, even though p not dereferenced
+    puts(p);  // On some platforms, this prints "Surprise, surprise"
+  }
   return EXIT_SUCCESS;
 }
 ```
@@ -268,8 +272,8 @@ union {
   int i;
 } u;
 
-u.f = 3.14;
-u.i++;                        // Undefined Behavior if u.i has non-value representation from previous statement.
+u.i = 3.14;
+u.i++;                        // Undefined Behavior: u.i and/or (float) (u.i+1) might be non-value representations
 printf("value is %f\n", u.f); // Undefined Behavior if u.f has non-value representation from previous statement.
 ```
 
@@ -341,13 +345,13 @@ Ghost UB [N3882](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3882.htm)
 ### 19\. A non-array lvalue with an incomplete type is used in a context that requires the value of the designated object (6.3.3.1).
 
 ``` c
-struct f *p;
-void g(void) {
-  *p;   // Undefined Behavior
+struct f;  // incomplete type
+void g(struct f *p) {
+  *p;      // Undefined Behavior, even if p is valid
 }
 ```
 
-Reviewers: uecker, j.myers
+Reviewers: svoboda
 
 ### 20\. An lvalue designating an object of automatic storage duration that could have been declared with the register storage class is used in a context that requires the value of the designated object, but the object is uninitialized. (6.3.3.1).
 
@@ -381,10 +385,9 @@ Ghost UB [N3409](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3409.pdf)
 
 ``` c
 void f(void) {
-  char *ptr;
-  // ...
-  unsigned int number = (unsigned int)ptr;  // Undefined Behavior
-  // ...
+  int x = 0;
+  unsigned int number = (unsigned int)&x;
+  // Undefined Behavior if converted result is not < UINT_MAX
 }
 ```
 
@@ -395,11 +398,14 @@ Reviewers: svoboda
 ### 24\. Conversion between two pointer types produces a result that is incorrectly aligned (6.3.3.3).
 
 ``` c
+#include <stdalign.h>
+
 void f(void) {
-  int *i_ptr;
-  char c;
-  i_ptr = (int *)&c;  // Undefined Behavior
-  // ...
+  alignas(int) char buf[sizeof(int) + 1];
+
+  if (alignof(int) > 1) {
+    int *p = (int *)(buf + 1);  // Undefined Behavior
+  }
 }
 ```
 
@@ -460,7 +466,7 @@ Reviewers: svoboda, UBSG
 EXTENDED COMPILABLE EXAMPLE: Consider a platform that accepts universal character names that designate digits to be used as identifiers:
 
 ``` c
-int U+FF11N = 1;  // "１N", Undefined Behavior (U+FF11 is the full width (CJK) numeral 1 and does not have the XID_Start property.)
+int \uFF11N = 1;  // "１N", Undefined Behavior (U+FF11 is the full width (CJK) numeral 1 and does not have the XID_Start property.)
 ```
 
 Reviewers: svoboda, UBSG, dave.banham
@@ -468,6 +474,8 @@ Reviewers: svoboda, UBSG, dave.banham
 ### 30\. Two identifiers differ only in nonsignificant characters (6.4.3.1).
 
 ``` c
+// Assumes that the platform recognizes only 31 characters as significant
+
 // In bash/bashline.h:
 extern char *bash_groupname_completion_function(const char *, int);
 // Undefined Behavior, the identifier exceeds 31 characters
@@ -544,8 +552,10 @@ Reviewers: svoboda
 ``` c
 int add(void) {
   int x;
-  scanf("%d", &x);  // Initialize x with an untrusted value, which could be INT_MAX
-  return x + 1;     // Undefined Behavior
+  if (scanf("%d", &x) == 1) {  // Initialize x with an untrusted value, which could be INT_MAX
+    return x + 1;     // Undefined Behavior
+  }
+  // ...
 }
 ```
 
@@ -557,13 +567,9 @@ Reviewers: svoboda
 
 ``` c
 void func(void) {
-  if (sizeof(int) == sizeof(float)) {
-    float f = 0.0f;
-    int *ip = (int *)&f;
-    printf("float is %f\n", f);
-    (*ip)++; // Undefined Behavior
-    printf("float is %f\n", f);
-  }
+  alignas(int) float f = 0.0f;
+  int *ip = (int *)&f;
+  int x = *ip;  // Undefined Behavior
 }
 ```
 
@@ -670,7 +676,7 @@ int *f(int index) {
 }
 
 int *g(void) {
-  return f(getc()); // could be EOF (-1)
+  return f(getc(stdin)); // could be EOF (-1)
 }
 ```
 
@@ -690,6 +696,7 @@ char *get_machine_name(const char *path) {
 
   while (*path != '\\') {
     *machine_name++ = *path++;  // Undefined Behavior, if \ not in path
+    // This can both compute and dereference an invalid pointer.
   }
 
   *machine_name = '\0';
@@ -751,8 +758,10 @@ Reviewers: svoboda
 
 ``` c
 #include <stdlib.h>
+#include <stddef.h>
 
-size_t size = 1 + (SIZE_MAX / 2);     // Assumes sizeof(size_t) == sizeof(ptrdiff_t)
+static_assert(sizeof(size_t) == sizeof(ptrdiff_t));
+size_t size = 1 + (SIZE_MAX / 2);
 char *x = malloc(size);
 assert(x != NULL);
 char *start = x;
@@ -783,13 +792,14 @@ Reviewers: svoboda
 #include <stddef.h>
 #include <inttypes.h>
 
-void func(signed long si_a, signed long si_b) {
+void func(signed long si_a, signed long si_b, unsigned int ui_b) {
   signed long result1;
   if (si_a > (LONG_MAX >> si_b)) {
     // Handle Error
   } else {
     result1 = si_a << si_b;  // Undefined Behavior if si_a or si_b < 0
   }
+
   unsigned int uresult2 = -1 << ui_b; // Undefined Behavior if ui_b != 0
 }
 ```
@@ -816,20 +826,21 @@ Reviewers: uecker, svoboda, j.myers
 ### 51\. An object is assigned to an inexactly overlapping object or to an exactly overlapping object with incompatible type (6.5.17.2).
 
 ``` c
-struct s { double i; } f(void);
+struct S {
+    unsigned char a[4];
+};
+
 union {
-  struct {
-    int f1;
-    struct s f2;
-  } u1;
-  struct {
-    struct s f3;
-    int f4;
-  } u2;
-} g;
+    struct {
+        unsigned char prefix;
+        struct S s;
+    } a;
+    struct S b;
+} u;
 
 void func(void) {
-  g.u2.f3 = g.u1.f2; // Undefined Behavior
+  // Initialize u.a
+  u.b = u.a.s; // Undefined Behavior
 }
 ```
 
@@ -923,9 +934,9 @@ int *ip;
 const int i = 42;
 
 void func(void) {
-  *ipp = &i;  // Valid
-  *ip = 0;    // Undefined Behavior, modifies constant i (was 42)
-  ipp = &ip;  // Constraint violation
+  ipp = &ip; // Constraint violation
+  *ipp = &i; // Valid
+  *ip = 0;   // Undefined Behavior, modifies constant i (was 42)
 }
 ```
 
@@ -945,10 +956,10 @@ void func(void) {
 
   printf("i = %d.\n", i);
 
-  ipp = &ip;          // Undefined Behavior
-  ipp = (int **) &ip; // Undefined Behavior
+  ipp = &ip;          // May produce a warning
+  ipp = (int **) &ip; // Construct violation, may produce a warning
   *ipp = &i;          // Valid
-  if (*ip != 0) {     // Valid
+  if (*ip != 0) {     // Undefined Behavior
     // ...
   }
 }
@@ -974,17 +985,14 @@ Ghost UB [N3484](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3484.pdf)
 ### 65\. An object which has been modified is accessed through a restrict-qualified pointer to a const-qualified type, or through a restrict-qualified pointer and another pointer that are not both based on the same object (6.7.4.2).
 
 ``` c
-// This is the same function signature as memcpy()
-void *my_memcpy(void * restrict s1, const void * restrict s2, size_t n) {
-  memcpy( s1, s2, n);
+void f(int *restrict p, int *restrict q) {
+    *p = 42;
+    int x = *q;
 }
 
-void abcabc(void) {
-  char c_str[]= "abc123edf";
-  char *ptr1 = c_str;
-  char *ptr2 = c_str + strlen("abc");
-  my_memcpy(ptr2, ptr1, 6);   // Undefined Behavior, objects of ptr1 & ptr2 overlap
-  puts(c_str);
+void g(void) {
+    int i = 0;
+    f(&i, &i);  // Undefined Behavior
 }
 ```
 
@@ -1048,7 +1056,7 @@ alignas(16) int a;
 
 
 // In file2.c:
-alignas(32) int a; // Undefined Behavior
+alignas(32) extern int a; // Undefined Behavior
 ```
 
 Reviewers: svoboda
@@ -1067,7 +1075,7 @@ void func(int size) {
 }
 
 int g(void) {
-  func( getc()); // could be EOF (< 0)
+  func( getc(stdin)); // could be EOF (< 0)
 }
 ```
 
@@ -1076,10 +1084,13 @@ Reviewers: svoboda
 ### 73\. In a context requiring two array types to be compatible, they do not have compatible element types, or their size specifiers evaluate to unequal values (6.7.7.3).
 
 ``` c
-enum { ROWS = 10, COLS = 15 };
-void func(void) {
-  int a[ROWS][COLS];
-  int (*b)[ROWS] = a;  // Undefined Behavior
+void f(int n, int m) {
+  int a[2][n];
+  int (*p)[m] = a;  // Undefined Behavior if n != m
+}
+
+void g(void) {
+  f(10, 15);
 }
 ```
 
@@ -1158,8 +1169,8 @@ Note: This UB has been eliminated by [N3346](https://www.open-std.org/jtc1/sc22/
 
 ``` c
 void adjust(unsigned *restrict x, unsigned *restrict y) [[reproducible]] {
-    *x -= 3;  // Undefined Behavior, not reproducible
-    *y += 2;  // Undefined Behavior, not reproducible
+  *x -= 3;  // Undefined Behavior, not reproducible
+  *y += 2;  // Undefined Behavior, not reproducible
 }
 ```
 
@@ -1230,6 +1241,8 @@ Reviewers: svoboda
 
 #if concat(def, ined) FOO
 // Undefined Behavior
+  // ...
+#endif
 ```
 
 Reviewers: svoboda
@@ -1247,15 +1260,18 @@ Reviewers: svoboda, gustedt
 
 ### 89\. The #embed preprocessing directive that results after expansion does not match any of the name forms (6.10.4).
 
-EXTENDED COMPILABLE EXAMPLE: Consider a platform that allows prefix and suffix commands associated with the embedding of a file.
-
 ``` c
-// Embed a text file and manually append a null-terminator
-const char message[] = {
-#embed "message.txt" limit(defined)
-// Undefined Behavior
-  '\0'
+#include <stdio.h>
+
+#define RESOURCE "a\"b.bin"
+
+static const unsigned char data[] = {
+#embed RESOURCE    // Undefined Behavior: matches neither <...> nor "..." form
 };
+
+int main(void) {
+    printf("%zu bytes: %.*s\n", sizeof data, (int)sizeof data, (const char *)data);
+}
 ```
 
 Reviewers: svoboda
@@ -1309,7 +1325,7 @@ Reviewers: svoboda
 
 ``` c
 #define s(x) #x
-char *x = s(\);  // Ill-formed, lone single quote
+char *x = s(\);  // Ill-formed, lone backslash
 ```
 
 Reviewers: svoboda, UBSG
@@ -1385,7 +1401,7 @@ Reviewers: svoboda
 
 ``` c
 #include <stdio.h>
-// Undefined Behavior if a non-standard stdio.h exists in include path */
+// Undefined Behavior if a non-standard stdio.h exists in include path
 ```
 
 Cite: CERT C Rec PRE04-C 1st NCCE
@@ -1407,20 +1423,14 @@ Reviewers: svoboda
 ### 102\. A function, object, type, or macro that is specified as being declared or defined by some standard header is used before any header that declares or defines it is included (7.1.2).
 
 ``` c
-#include <stdio.h>
+extern double sin(double);
 
-double sin(double x) {
-  return x - 3.0;
+double f(double x) {
+  return sin(x);
 }
 
 #include <math.h>
-// Undefined Behavior, sin() already defined
-
-int main(void) {
-  double p = 3.14; // almost pi
-  printf("sin( %f) is %f\n", p, sin(p));
-  return 0;
-}
+// Undefined Behavior, sin() already used
 ```
 
 Reviewers: svoboda
@@ -1428,10 +1438,18 @@ Reviewers: svoboda
 ### 103\. A standard header is included while a macro is defined with the same name as a keyword (7.1.2).
 
 ``` c
-#define sin int x;
+#include <stdio.h>
 
-#include <math.h>
-// Undefined Behavior, sin() already defined
+#define unsigned
+#include <stdint.h>
+// Undefined behavior
+#undef unsigned
+
+int main(void) {
+  uint32_t x = 0;
+  x = x - 1;
+  puts(x > 0 ? "uint32_t is unsigned" : "uint32_t is signed!");
+}
 ```
 
 Reviewers: svoboda
@@ -1442,12 +1460,12 @@ Reviewers: svoboda
 // Includes declaration: void *malloc(size_t size)
 #include <stdlib.h>
 
-static void *malloc(int nbytes); // Undefined Behavior: int vs size_t
+static void *malloc(size_t nbytes); // Undefined Behavior
 ```
 
 Cite: CERT C Rule DCL37-C 4th NCCE 3.4.7
 
-Reviewers: svoboda, chrisbazley
+Reviewers: svoboda
 
 ### 105\. The program declares or defines a reserved identifier, other than as allowed by 7.1.4 (7.1.3).
 
@@ -1473,11 +1491,13 @@ Reviewers: svoboda, chrisbazley
 ### 106\. The program removes the definition of a macro whose name begins with an underscore and either an uppercase letter or another underscore (7.1.3).
 
 ``` c
-#undef __STDC_UTF_32__
-// Undefined Behavior
+#ifdef __STDC_UTF_32__
+  #undef __STDC_UTF_32__
+  // Undefined Behavior
+#endif
 ```
 
-Reviewers: svoboda, j.myers
+Reviewers: svoboda
 
 ### 107\. An argument to a library function has an invalid value or a type not expected by a function with a variable number of arguments (7.1.4).
 
@@ -1570,7 +1590,7 @@ void count_preceding_whitespace(const char *s) {
     ++t;
   }
 
-  int c = UCHAR_MAX + 1;
+  int c = EOF == -1 ? -2 : -1;
   int result = isspace(c);                    // Undefined Behavior
 }
 ```
@@ -1596,9 +1616,8 @@ Reviewers: svoboda
 #pragma STDC FENV_ACCESS OFF
 
 int set_excepts;
-feclearexcept(FE_INVALID);
 set_excepts = fetestexcept(FE_INVALID); // Undefined Behavior
-if (set_excepts & FE_INVALID) {
+if (set_excepts & FE_INVALID) {         // Assumes platform supports FE_INVALID
   puts("INVALID");
 }
 ```
@@ -1609,7 +1628,10 @@ Reviewers: svoboda
 
 ``` c
 #pragma STDC FENV_ACCESS ON
-int set_excepts = fetestexcept(1); // Undefined Behavior
+
+if (1 & ~FE_ALL_EXCEPT) {
+  fetestexcept(1);         // Undefined Behavior
+}
 ```
 
 Reviewers: svoboda
@@ -1620,9 +1642,10 @@ Reviewers: svoboda
 #pragma STDC FENV_ACCESS ON
 
 fexcept_t excepts;
-fesetexceptflag(&excepts,FE_ALL_EXCEPT);
-// Undefined Behavior, excepts not set by fegetexceptflag
-```
+if (fegetexceptflag(&excepts, FE_INVALID) == 0) {
+  fesetexceptflag(&excepts, FE_DIVBYZERO);  // Undefined Behavior
+}
+}```
 
 Reviewers: svoboda
 
@@ -1659,7 +1682,7 @@ void f1(void) {
     int i;
 
     if (sep) {
-      for (i = 0; (sep = strstr(sep, ";:")) && i < 8; ++i) {
+      for (i = 0; (sep = strstr(sep, ":")) && i < 8; ++i) {
         *sep = '\0';   // Undefined Behavior
         cats[i] = ++sep;
       }
@@ -1735,6 +1758,7 @@ Reviewers: svoboda
 ``` c
 #include <setjmp.h>
 
+#undef setjmp
 int setjmp(char *foo);  // Undefined Behavior
 ```
 
@@ -1744,6 +1768,8 @@ Reviewers: svoboda, j.myers
 
 ``` c
 jmp_buf buf;
+
+void g(void);
 
 void f(void) {
   int i = setjmp(buf);  // Undefined Behavior
@@ -1816,6 +1842,8 @@ Reviewers: svoboda
 ``` c
 jmp_buf buf;
 
+void g(void);
+
 void f(void) {
   int i = 0;
   if (setjmp(buf) != 0) {
@@ -1842,7 +1870,7 @@ Reviewers: svoboda
 #include <signal.h>
 
 void *handler = NULL;
-signal(SIGALRM, handler);  // Undefined Behavior
+signal(SIGFPE, handler);  // Undefined Behavior
 ```
 
 Reviewers: svoboda
@@ -1862,6 +1890,7 @@ void sighandle(int s) {
   if (denom == 0) {
     denom = 1;
   }
+  // Undefined Behavior, normal return on a computation exception
 }
 
 int main(int argc, char *argv[]) {
@@ -1880,7 +1909,8 @@ int main(int argc, char *argv[]) {
   denom = (sig_atomic_t)temp;
   signal(SIGFPE, sighandle);
 
-  long result = 100 / (long)denom;  // Undefined Behavior
+  long result = 100 / (long)denom;  // Undefined Behavior, division by zero
+  // Assume the platform invokes SIGFPE on a division-by-zero error
   return 0;
 }
 ```
@@ -1981,10 +2011,13 @@ typedef void (*pfv)(int);
 void handler(int signum) {
   pfv old_handler = signal(signum, SIG_DFL);
   if (old_handler == SIG_ERR) {
-    perror("SIGINT handler"); // Undefined Behavior
+    if (errno != 0) {  // Undefined Behavior
+      perror("SIGINT handler");
+    }
     // Handle Error
   }
 }
+
 int main(void) {
   pfv old_handler = signal(SIGINT, handler);
   if (old_handler == SIG_ERR) {
@@ -2005,56 +2038,17 @@ Reviewers: svoboda
 ### 134\. A signal is generated by an asynchronous signal handler (7.14.2.1).
 
 ``` c
-#include <setjmp.h>
 #include <signal.h>
-#include <stdlib.h>
-
-enum { MAXLINE = 1024 };
-static jmp_buf env;
 
 void handler(int signum) {
-  longjmp(env, 1);
-}
-
-void log_message(char *info1, char *info2) {
-  static char *buf = NULL;
-  static size_t bufsize;
-  char buf0[MAXLINE];
-
-  if (buf == NULL) {
-    buf = buf0;
-    bufsize = sizeof(buf0);
-  }
-
-  // Try to fit a message into buf, else reallocate
-  // it on the heap and then log the message.
-
-  // Undefined Behavior if SIGINT is raised here
-
-  if (buf == buf0) {
-    buf = NULL;
-  }
+  raise(SIGTERM);  // Undefined Behavior
 }
 
 int main(void) {
   if (signal(SIGINT, handler) == SIG_ERR) {
     // Handle Error
   }
-  char *info1;
-  char *info2;
-
-  // info1 and info2 are set by user input here
-
-  if (setjmp(env) == 0) {
-    while (1) {
-      // Main loop program code ...
-      log_message(info1, info2);
-      // More program code ...
-    }
-  } else {
-    log_message(info1, info2);
-  }
-  return 0;
+  // ...
 }
 ```
 
@@ -2075,7 +2069,7 @@ void handler(int signum) {
   flag = 1;
 }
 
-// Runs until user sends SIGUSR1
+// Runs until user sends SIGINT
 int func(void *data) {
   while (!flag) {
     // ...
@@ -2084,12 +2078,12 @@ int func(void *data) {
 }
 
 int main(void) {
-  signal(SIGUSR1, handler);  // Undefined Behavior
   thrd_t tid;
-
   if (thrd_success != thrd_create(&tid, func, NULL)) {
     // Handle Error
   }
+
+  signal(SIGINT, handler);  // Undefined Behavior
   // ...
   return 0;
 }
@@ -2155,9 +2149,9 @@ Reviewers: svoboda, j.myers
 #include <stdarg.h>
 
 // Undefined Behavior
-#undef va_arg
+#undef va_end
 
-int va_arg(void) {
+int va_end(void) {
   return 123;
 }
 ```
@@ -2212,31 +2206,34 @@ Reviewers: svoboda
 
 ### 141\. The type parameter to the va\_arg macro does not name an object type (7.16.2.2).
 
-HYPOTHETICAL COMPILABLE EXAMPLE? (ideally one that replaces a with a function pointer example)
-
 ``` c
-#include <stdio.h>
 #include <stdarg.h>
+#include <stdio.h>
 
-int main(void) {
-  int x[] = {1, 2};
-  int y[] = {3, 4};
-  my_printf("My data", x, y);
+typedef int func_t(void);                // a function type, not an object type
+
+static int seven(void) { return 7; }
+
+static void f(int count, ...) {
+  va_list ap;
+  va_start(ap, count);
+
+  int (*p)(void) = va_arg(ap, func_t);   // Undefined Behavior: func_t not an object type
+
+  printf("p == seven: %d\n", p == seven);
+  printf("next int:   %d\n", va_arg(ap, int));
+  va_end(ap);
 }
 
-void my_printf(const char *prefix, ...) {
-  va_list args;
-  int *x;
-  int *y;
-  va_start( args, prefix);
-  x = va_arg( args, int *);     // Valid
-  y = va_arg( args, void());    // Undefined Behavior
-  va_end( args);
-  printf("%s: [%d, %d], [%d, %d]\n", prefix, x[0], x[1], y[0], y[1]);
+int main(void) {
+  f(2, seven, 42);
+  return 0;
 }
 ```
 
-Reviewers: svoboda, UBSG
+Reviewers: svoboda
+
+Notes: Compiles on GCC 11, but neither clang nor newer versions of GCC
 
 ### 142\. Using a null pointer constant in form of an integer expression as an argument to a ... function and then interpreting it as a void \* or char \* (7.16.2.2).
 
@@ -2258,7 +2255,7 @@ int print_string(va_list *ap) {
 
 int print_names(int first, ...) {
   va_list ap;
-  va_start(ap, 456);
+  va_start(ap);
   while (print_string(&ap)) {}
   va_end(ap);
   return 1;
@@ -2313,7 +2310,10 @@ Reviewers: svoboda
 #include <stdbit.h>
 
 #undef stdc_has_single_bit
-// Undefined Behavior
+
+bool f(unsigned int x) {
+    return (stdc_has_single_bit)(x);  // Undefined Behavior
+}
 ```
 
 Reviewers: svoboda
@@ -2344,7 +2344,7 @@ Reviewers: svoboda
 
 ``` c
 int i = 1;
-int *pi = &i;
+void *pi = &i;
 nullptr_t n = nullptr;
 memcpy(&n, &pi, sizeof(n));
 pi = n; // Undefined Behavior
@@ -2370,7 +2370,7 @@ Reviewers: svoboda, myers
 ### 150\. The argument in an instance of one of the integer-constant macros is not a decimal, octal, or hexadecimal constant, or it has a value that exceeds the limits for the corresponding type (7.22.5).
 
 ``` c
-unsigned char i = UINT8_C(0x123); // Undefined Behavior, 0x123 > 2^8
+unsigned char i = UINT8_C(0x123); // Undefined Behavior iff uint8_t is exactly 8 bits.
 ```
 
 Reviewers: svoboda, j.myers
@@ -2383,21 +2383,24 @@ Reviewers: svoboda, j.myers
 
 int main(void) {
   FILE *in = fopen("foo.txt", "r");
-
+  if (in == NULL) {puts("Can't open file\n"); abort();}
+  
   wchar_t wide_line[80];
-  fgetws(wide_line, sizeof(wide_line) / sizeof(wchar_t), in);
-  // The stream is now oriented for wide characters
-  wprintf(L"The first line is: %ls", wide_line);
-
+  if (fgetws(wide_line, sizeof(wide_line) / sizeof(wchar_t), in) != NULL) {
+      // The stream is now oriented for wide characters
+    wprintf(L"The first line is: %ls", wide_line);
+    // stdio is also now oriented for wide characters
+  }
   char line[80];
-  fgets(line, sizeof(line), in);  // Undefined Behavior
-  printf("The second line is: %s", line);
-
+  if (fgets(line, sizeof(line), in) != NULL) {  // Undefined Behavior
+    printf("The second line is: %s", line);     // Undefined Behavior
+  }
+  
   return 0;
 }
 ```
 
-Reviewers: svoboda, j.myers
+Reviewers: svoboda
 
 ### 152\. Use is made of any portion of a file beyond the most recent wide character written to a wide-oriented stream (7.23.2).
 
@@ -2430,6 +2433,7 @@ Reviewers: svoboda
 #include <stdio.h>
 
 FILE *f = fopen("foo", "r");
+if (f == NULL) {puts("Can't open foo\n"); abort();}
 fflush(f);  // Undefined Behavior
 ```
 
@@ -2453,9 +2457,7 @@ void f(const char *filename, char append_data[BUFSIZ]) {
   FILE *file;
 
   file = fopen(filename, "a+");
-  if (file == NULL) {
-    // ...
-  }
+  if (file == NULL) {puts("Can't open file\n"); abort();}
   if (fwrite(append_data, sizeof(char), BUFSIZ, file) != BUFSIZ) {
     // ...
   }
@@ -2560,7 +2562,7 @@ Reviewers: svoboda, j.myers
 ``` c
 #include <stdio.h>
 
-void f(int *pi) {
+void f(void *pi) {
   printf("%lp", pi);  // 'l' not defined for %p
 }
 ```
@@ -2648,13 +2650,14 @@ void f(int unused, ...) {
 
   char format_string[size*2 + 1]; // will be "%c%c%c..."
   // This assumes that SIZE_MAX > 2*UINT_MAX
-  for (unsigned long long i = 0; i < size; i += 2) {
-    format_string[i] = '%';
-    format_string[i+1] = 'c';
+  for (unsigned long long i = 0; i < size; ++i) {
+    format_string[2 * i] = '%';
+    format_string[2 * i + 1] = 'c';
   }
-  format_string[size*2] = '\0';
+  format_string[2*size] = '\0';
 
   vscanf(format_string, args);    // Undefined Behavior
+  va_end();
 }
 ```
 
@@ -2665,7 +2668,7 @@ Reviewers: svoboda
 ``` c
 long num_long;
 
-if (scanf("%ld", &num_long) != 1) { // Undefined Behavior
+if (scanf("%ld", &num_long) != 1) { // Undefined Behavior if input > LONG_MAX or input < LONG_MIN
   // Handle Error
 }
 ```
@@ -2678,7 +2681,7 @@ Reviewers: svoboda
 
 ``` c
 char buf[BUF_LENGTH];
-fscanf(stdin, "%s", buf);  // Undefined Behavior
+fscanf(stdin, "%s", buf);  // Undefined Behavior if strlen(input) >= BUF_LENGTH
 ```
 
 Cite: TS17961 5.40 \[taintformatio\] EXAMPLE 1
@@ -2721,13 +2724,14 @@ Reviewers: svoboda, j.myers
 void f(int first, ...) {
   va_list args;
   va_start( args);
-  vprintf("Hello, %s\n", args);
+  vprintf("Hello, %s\n", args);                  // OK
+  va_end(args);
   printf("First arg is %d\n", first);
   printf("Remaining arg is %p\n", (void*) args); // Undefined Behavior
 }
 ```
 
-Reviewers: svoboda, j.myers
+Reviewers: svoboda
 
 ### 175\. The contents of the array supplied in a call to the fgets or fgetws function are used after a read error occurred (7.23.7.2, 7.31.3.2).
 
@@ -2735,9 +2739,7 @@ Reviewers: svoboda, j.myers
 const int buf_size = 100;
 char buf[buf_size];
 FILE *f = fopen("foo", "r");
-if (f == NULL) {
-  printf("Can't open foo\n");
-}
+if (f == NULL) {puts("Can't open file\n"); abort();}
 fgets( buf, buf_size, f);       // Oops, no check for failure!
 printf("Buf is now %s\n", buf); // Undefined Behavior if fgets() returned NULL
 ```
@@ -2749,9 +2751,7 @@ Reviewers: svoboda
 ``` c
 char buf[10];
 FILE *f = fopen("foo", "r");
-if (f == NULL) {
-  printf("Can't open foo\n");
-}
+if (f == NULL) {puts("Can't open file\n"); abort();}
 const int buf_size = 0;       // Oops, meant to be 10!
 fgets( buf, buf_size, f);     // Undefined Behavior
 ```
@@ -2762,13 +2762,11 @@ Reviewers: svoboda
 
 ``` c
 FILE *f = fopen("foo", "rb");
-if (f == NULL) {
-  printf("Can't open foo\n");
-}
+if (f == NULL) {puts("Can't open file\n"); abort();}
 assert(ftell( f) == 0);
 int c = 'A';
 c = ungetc( c, f);
-printf("The file is now at position %lld\n", ftell(f));   // Undefined Behavior
+printf("The file is now at position %ld\n", ftell(f));   // Undefined Behavior
 ```
 
 Reviewers: svoboda
@@ -2777,16 +2775,14 @@ Reviewers: svoboda
 
 ``` c
 FILE *f = fopen("foo", "rb");
-if (f == NULL) {
-  printf("Can't open foo\n");
-}
+if (f == NULL) {puts("Can't open file\n"); abort();}
 const int buf_size = 125;
 char buffer[buf_size];
-size_t bytes = fread( buffer, 1, buf_size, f);
-printf("Read %ld bytes\n", bytes);
-if (bytes < buf_size) {   // uh-oh, error
+size_t elements = fread( buffer, 1, buf_size, f); 
+printf("Read %zu elements\n", elements);
+if (elements < buf_size) {   // uh-oh, error
   long pos = ftell( f);   // Undefined Behavior if fread() had error
-  printf("File is at %lu position \n", pos);
+  printf("File is at %ld position \n", pos);
 }
 ```
 
@@ -2796,18 +2792,16 @@ Reviewers: svoboda
 
 ``` c
 FILE *f = fopen("foo", "rb");
-if (f == NULL) {
-  printf("Can't open foo\n");
-}
+if (f == NULL) {puts("Can't open file\n"); abort();}
 const int buf_size = 250;
 wchar_t buffer[buf_size];
 for (size_t i = 0; i < buf_size; i++) {
   buffer[i] = 0;
 }
-size_t bytes = fread( buffer, sizeof(wchar_t), buf_size, f);
-printf("%lu bytes read\n", bytes);
-if (bytes < buf_size) { // hmmm, less bytes read than expected
-  printf("Possible partial byte read is %.02x, %c\n", buffer[bytes], buffer[bytes]);
+size_t elements = fread( buffer, sizeof(wchar_t), buf_size, f);
+printf("%lu elements read\n", elements);
+if (elements < buf_size) { // hmmm, less elements read than expected
+  printf("Possible partial element read is %.02x, %c\n", buffer[elements], buffer[elements]);
   // Undefined Behavior if buffer has partially-read character
 }
 ```
@@ -2818,9 +2812,7 @@ Reviewers: svoboda
 
 ``` c
 FILE *f = fopen("foo", "r");
-if (f == NULL) {
-  printf("Can't open foo\n");
-}
+if (f == NULL) {puts("Can't open file\n"); abort();}
 fseek(f, 5, SEEK_CUR);  // Undefined behavior
 ```
 
@@ -2836,9 +2828,7 @@ FILE *opener(const char *filename) {
   }
 
   FILE *file = fopen(filename, "r");
-  if (file == NULL) {
-    // ...
-  }
+  if (file == NULL) {puts("Can't open file\n"); abort();}
 
   memset(&offset, 0, sizeof(offset));
   if (fsetpos(file, &offset) != 0) {  // Undefined Behavior
@@ -2870,7 +2860,7 @@ Reviewers: svoboda, j.myers
 ### 183\. The value of a pointer that refers to space deallocated by a call to the free or realloc function is used (7.24.4).
 
 ``` c
-struct List { struct List *next; // ... };
+struct List { struct List *next; /* ... */};
 
 void free_list(struct List *head) {
   for (; head != NULL; head = head->next) {  // Undefined Behavior
@@ -2898,7 +2888,7 @@ void f(size_t num_elem) {
     free(x);
   }
   // ...
-  free(x);   // Undefined Behavior
+  free(x);   // Undefined Behavior, double-free
   x = NULL;
 }
 ```
@@ -3020,10 +3010,32 @@ Reviewers: svoboda
 
 ### 191\. A command is executed through the system function in a way that is documented as causing termination or some other form of undefined behavior (7.24.5.8).
 
-HYPOTHETICAL COMPILABLE EXAMPLE?
-
 ``` c
-int retval = system("ls /missing");   // Undefined Behavior
+// POSIX program that uses system() to kill itself.
+
+#include <stdio.h>
+#include <stdlib.h>
+
+static void cleanup(void) {
+  puts("atexit handler ran");
+}
+
+int main(void) {
+  if (!system(NULL)) {
+    puts("no command processor available");
+    return 0;
+  }
+
+  atexit(cleanup);
+  puts("before system()");
+  fflush(stdout);
+
+  int status = system("kill -KILL $PPID"); // Undefined Behavior
+  // The shell kills its parent process, which is this program.
+
+  printf("after system(), status = %d\n", status);
+  return 0;
+}
 ```
 
 Reviewers: svoboda
@@ -3084,7 +3096,7 @@ EXAMPLE: fscanf() is defined in C23 s7.23.6.2. Example 6, (paragraph 23) in this
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
-#include <memory.h>
+#include <string.h>
 #include <locale.h>
 
 char str[50];
@@ -3104,15 +3116,13 @@ Reviewers: svoboda, j.myers
 ### 196\. A string or wide string utility function is instructed to access an array beyond the end of an object (7.26.1, 7.31.4).
 
 ``` c
-#include <stddef.h>
 #include <string.h>
-#include <wchar.h>
 
 void func(void) {
   char str1[] = "0123456789";
   char str2[] = "0000000000";
 
-  wcsncpy(str2, str1, 10 * sizeof(wchar_t)); // Undefined Behavior
+  strcpy(str2, str1); // Undefined Behavior
 }
 ```
 
@@ -3136,7 +3146,7 @@ Reviewers: svoboda, j.myers
 
 ``` c
 char src[] = "This is a test";
-const int string_size = strlen(src) + 1;
+const int string_size = strlen(src);                // Oops, one too small!
 char dest[string_size];
 int length = strxfrm(dest, src, string_size);
 if (length >= string_size) {
@@ -3157,19 +3167,23 @@ int bar(void *) {
   return t[0];
 }
 
+int main() {
+  int retval;
+  char str[] = "?a???b,,,#c";
+  char *t = strtok(str, "?");
+  t = strtok(NULL, ",");
 
-char str[] = "?a???b,,,#c";
-char *t = strtok(str, "?");
-thrd_t thr;
-if (thrd_success != thrd_create(&thr, bar, 0)) {
-  // Handle Error
-}
+  thrd_t thr;
+  if (thrd_success != thrd_create(&thr, bar, 0)) {
+    // Handle Error
+  }
 
-t = strtok(NULL, ","); // Undefined Behavior
-
-int retval;
-if (thrd_success != thrd_join(thr, &retval)) {
-  // Handle Error
+  int retval;
+  if (thrd_success != thrd_join(thr, &retval)) {
+    // Handle Error
+  }
+  
+  return 0;
 }
 ```
 
@@ -3204,8 +3218,13 @@ Reviewers: svoboda, j.myers
 ### 202\. The type of an argument to a type-generic macro is not compatible with the type of the corresponding parameter of the selected function (7.27).
 
 ``` c
-double complex dc = CMPLX( 2, 3); // 2 + 3i
-double result = dsqrt(dc);        // Undefined Behavior
+#include <tgmath.h>
+
+double x = 1.0;
+long long n = 4294967299;   // 2^32 + 3: does not fit in a 32-bit int
+double r = ldexp(x, n);   // Undefined Behavior
+// ldexp(double, int) is selected, but n is a long long.
+printf("ldexp(1.0, 2^32 + 3) = %g\n", r);
 ```
 
 Reviewers: svoboda
@@ -3215,7 +3234,7 @@ Reviewers: svoboda
 ``` c
 double d = 3.0;
 _Decimal64 d64 = 2.0;
-double result = compute_remainder(d64, d);   // Undefined Behavior
+double result = remainder(d64, d);   // Undefined Behavior
 ```
 
 Reviewers: svoboda
@@ -3223,6 +3242,7 @@ Reviewers: svoboda
 ### 204\. Arguments for generic parameters of a type-generic macro are such that neither \<math.h> and \<complex.h> define a function whose generic parameters have the determined corresponding real type (7.27).
 
 ``` c
+// Depends on _Float32 and the extended floating-point types
 _Float32 f = 2.0;
 long double d = 3.0;
 double result = nexttoward(f, d);   // Undefined Behavior
@@ -3251,9 +3271,10 @@ Reviewers: svoboda
 ### 207\. A standard floating or complex argument is supplied for a generic parameter of a type-generic macro that expects a decimal floating type argument (7.27).
 
 ``` c
+#include <tgmath.h>
+
 double d = 3.0;
-_Decimal64 d64 = 2.0;
-double result = ddiv(d64, d);   // Undefined Behavior
+_Decimal64 result = d64sqrt(d);  // Undefined Behavior
 ```
 
 Reviewers: svoboda
@@ -3264,6 +3285,10 @@ Reviewers: svoboda
 #include <threads.h>
 
 mtx_t m;
+if (mtx_init(&m, mtx_plain) != thrd_success) {
+  // Handle Error
+}
+
 if (thrd_success != mtx_init(&m, mtx_plain)) {
   // Handle Error
 }
@@ -3343,12 +3368,10 @@ int main(void) {
 
   if (thrd_success != thrd_create(&t, thread_func, NULL)) {
     // Handle Error
-    return 0;
   }
 
   if (thrd_success != thrd_join(t, 0)) {  // Undefined Behavior
     // Handle Error
-    return 0;
   }
   return 0;
 }
@@ -3402,9 +3425,9 @@ Reviewers: svoboda, j.myers
 #include <threads.h>
 
 int func(void *) {
-  tss_t key;
+  tss_t key;         // Assume no implicit initializatrion by tss_create()
   static char str[] = "Hello";
-  tss_set(key, str); // Undefined Behavior, key not initialized by tss_create()
+  tss_set(key, str); // Undefined Behavior
   return 0;
 }
 
@@ -3439,6 +3462,9 @@ int how_soon_is_now(void *) {
     // Handle Error
   }
   now = localtime(&n1);
+  if (now == NULL) {
+    // Handle Error
+  }
   return 0;
 }
 
@@ -3536,16 +3562,15 @@ Reviewers: svoboda
 ``` c
 #include <wctype.h>
 
-int main(void) {
-  int flag = iswalpha(WINT_MIN);
-  // Undefined Behavior if sizeof(wchar_t) < sizeof(wint_t)
+wint_t c = WEOF == -1 ? -2 : -1;
+int flag = iswalpha(c);         // Undefined Behavior
 ```
 
-Reviewers: svoboda, j.myers
+Reviewers: svoboda
 
 ### 220\. The iswctype function is called using a different LC\_CTYPE category from the one in effect for the call to the wctype function that returned the description (7.32.2.3.2).
 
-See UB 191 for background on LC\_CTYPE categories. (editor; UB 191 of which version?)
+See UB 195 for background on LC\_CTYPE categories.
 
 ``` c
 #include <wchar.h>
