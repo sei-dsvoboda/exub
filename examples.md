@@ -42,7 +42,7 @@ Many code examples were provided by the following sources:
 
 ### 1\. A "shall" or "shall not" requirement that appears outside of a constraint is violated (Clause 4).
 
-See UB Example #4, which violates a 'shall' statement.
+See UB#4, which violates a 'shall' statement.
 
 Reviewers: svoboda, UBSG
 
@@ -276,7 +276,7 @@ union {
   int i;
 } u;
 
-u.i = 3.14;
+u.f = 3.14;
 u.i++;                        // Undefined Behavior: u.i and/or (float) (u.i+1) might be non-value representations
 printf("value is %f\n", u.f); // Undefined Behavior if u.f has non-value representation from previous statement.
 ```
@@ -286,15 +286,16 @@ Reviewers: svoboda, dave.banham
 ### 14\. Two declarations of the same object or function specify types that are not compatible (6.2.7).
 
 ``` c
-// In a.c:
+// File: a.c
 extern int i;  // Undefined Behavior
 
 int f(void) {
   return ++i;
 }
+```
 
-
-// In b.c:
+``` c
+// File: b.c
 short i;       // Undefined Behavior
 ```
 
@@ -484,13 +485,14 @@ Reviewers: svoboda, UBSG, dave.banham
 
 ``` c
 // Assumes that the platform recognizes only 31 characters as significant
+// File: bash/bashline.h
 
-// In bash/bashline.h:
 extern char *bash_groupname_completion_function(const char *, int);
 // Undefined Behavior, the identifier exceeds 31 characters
+```
 
-
-// In a.c:
+``` c
+// File: a.c
 #include <bashline.h>
 
 void w(const char *s, int i) {
@@ -498,9 +500,11 @@ void w(const char *s, int i) {
   // This function was taken from GNU Bash, version 3.2.
   // https://www.gnu.org/software/bash/
 }
+```
 
+``` c
+// File: b.c
 
-// In b.c:
 int bash_groupname_completion_funct; 
 // Undefined Behavior, identifier not unique within 31 characters
 ```
@@ -589,12 +593,16 @@ Reviewers: svoboda
 ### 37\. A function is defined with a type that is not compatible with the type (of the expression) pointed to by the expression that denotes the called function (6.5.3.3).
 
 ``` c
-// In somefile.c:
+// File: somefile.c:
+
 long f(long x) {
   return x < 0 ? -x : x;
 }
+```
 
-// In otherfile.c:
+``` c
+// File: otherfile.c
+
 long f(int x);
 
 int g(int x) {
@@ -875,13 +883,9 @@ Ghost UB [N3558](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3558.htm)
 
 ### 56\. An identifier for an object is declared with no linkage and the type of the object is incomplete after its declarator, or after its init-declarator if it has an initializer (6.7).
 
-Reviewers:
-
 Note: This UB has been eliminated by [N3244](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3244.pdf).
 
 ### 57\. A function is declared at block scope with an explicit storage-class specifier other than extern (6.7.2).
-
-Reviewers:
 
 Note: This UB has been eliminated by [N3244](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3244.pdf).
 
@@ -1053,18 +1057,19 @@ Reviewers: uecker, svoboda, j.myers
 
 ### 69\. The definition of an object has an alignment specifier and another declaration of that object has a different alignment specifier (6.7.6).
 
-Reviewers:
-
 Note: This UB has been eliminated by [N3244](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3244.pdf).
 
 ### 70\. Declarations of an object in different translation units have different alignment specifiers (6.7.6).
 
 ``` c
-// In file1.c:
+// File: file1.c
+
 alignas(16) int a;
+```
 
+``` c
+// File: file2.c
 
-// In file2.c:
 alignas(32) extern int a; // Undefined Behavior
 ```
 
@@ -1144,13 +1149,9 @@ Ghost UB [N3484](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3484.pdf)
 
 ### 77\. The value of an unnamed member of a structure or union is used (6.7.11).
 
-Reviewers:
-
 Note: This UB has been eliminated by [N3245](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3245.pdf).
 
 ### 78\. The initializer for a scalar is neither a single expression, an empty initializer, nor a single expression enclosed in braces (6.7.11).
-
-Reviewers:
 
 Note: This UB has been eliminated by [N3246](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3346.pdf).
 
@@ -1229,8 +1230,6 @@ Cite: CERT C Rule MSC37-C 1st NCCE 15.4.1, 2nd NCCE 15.4.3, 3rd NCCE 15.4.3.1
 Reviewers: svoboda
 
 ### 85\. An identifier for an object with internal linkage and an incomplete type is declared with a tentative definition (6.9.3).
-
-Reviewers:
 
 Note: This UB has been eliminated by [N3347](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3347.pdf).
 
@@ -1383,7 +1382,7 @@ Reviewers: svoboda
 
 ``` c
 #pragma options align=foobar
-// Undefined Behavior with GCC on Darwin platforms (e.g. Mac). See
+// Undefined Behavior with GCC on Darwin platforms (i.e. MacOS). See
 // https://gcc.gnu.org/onlinedocs/gcc/Darwin-Pragmas.html
 ```
 
@@ -1674,7 +1673,7 @@ fexcept_t excepts;
 if (fegetexceptflag(&excepts, FE_INVALID) == 0) {
   fesetexceptflag(&excepts, FE_DIVBYZERO);  // Undefined Behavior
 }
-}```
+```
 
 Reviewers: svoboda
 
@@ -1950,7 +1949,7 @@ Reviewers: svoboda
 
 ### 130\. A signal handler called in response to SIGFPE, SIGILL, SIGSEGV, or any other implementation-defined value corresponding to a computational exception returns (7.14.2.1).
 
-See UB Example #129.
+See UB#129.
 
 Cite: CERT C Rule SIG35-C 1st NCCE 12.4.1
 
@@ -2359,9 +2358,9 @@ Reviewers: svoboda
 offsetof(struct S { int member; }, member);  // Undefined Behavior
 ```
 
-NOTE: j.myers says:
+Note: j.myers says:
 
-This was meant to be for a structure or union defined in offsetof, and also note that the entry in C23 Annex J was a mistake (Annex J not updated to reflect the resolution to CD2 DE-137), I fixed it to reflect the correct UB in commit 486be7314de9a103179134a0c469ee3689f8b641.
+    This was meant to be for a structure or union defined in offsetof, and also note that the entry in C23 Annex J was a mistake (Annex J not updated to reflect the resolution to CD2 DE-137), I fixed it to reflect the correct UB in commit 486be7314de9a103179134a0c469ee3689f8b641.
 
 Reviewers: svoboda
 
@@ -2439,8 +2438,6 @@ int main(void) {
 Reviewers: svoboda
 
 ### 152\. Use is made of any portion of a file beyond the most recent wide character written to a wide-oriented stream (7.23.2).
-
-Reviewers:
 
 Note: This UB has been eliminated by [N3064](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3064.pdf).
 
@@ -2912,13 +2909,13 @@ Reviewers: svoboda
 ### 184\. The pointer argument to the free or realloc function is unequal to a null pointer and does not match a pointer earlier returned by a memory management function, or the space has been deallocated by a call to free or realloc (7.24.4.4, 7.24.4.8).
 
 ``` c
-void f(size_t num_elem) {
+void f(size_t num_elem, int error_condition) {
   int error_condition = 0;
   int *x = malloc(num_elem * sizeof(int));
   if (x == NULL) {
     // ...
   }
-  // ...
+  // ... This code might modify error_condition
   if (error_condition == 1) {
     // ...
     free(x);
@@ -3158,7 +3155,7 @@ Reviewers: svoboda, j.myers
 
 void func(void) {
   char str1[] = "0123456789";
-  char str2[] = "0000000000";
+  char str2[10];      // Oops, one char too few
 
   strcpy(str2, str1); // Undefined Behavior
 }
@@ -3608,7 +3605,7 @@ Reviewers: svoboda
 
 ### 220\. The iswctype function is called using a different LC\_CTYPE category from the one in effect for the call to the wctype function that returned the description (7.32.2.3.2).
 
-See UB 195 for background on LC\_CTYPE categories.
+See UB#195 for background on LC\_CTYPE categories.
 
 ``` c
 #include <wchar.h>
