@@ -157,10 +157,11 @@ Reviewers: svoboda, dave.banham
 int x =^@ 42;  // Undefined Behavior
 ```
 
+Note: The following code compiles on Clang 19 but not newer Clang or GCC.
+
 ``` c
 // U+00A0 == no-break space, is the character after the =
 int x = 42;    // Undefined Behavior.
-// Note: Compiles on Clang 19 but not newer Clang or GCC.
 ```
 
 Reviewers: svoboda
@@ -399,9 +400,9 @@ Reviewers: svoboda, uecker, j.myers
 
 ### 21\. An lvalue having array type is converted to a pointer to the initial element of the array, and the array object has register storage class (6.3.3.1).
 
-``` c
-// Note: Compiles on GCC but not Clang
+Note: The following code compiles on GCC but not Clang
 
+``` c
 register int a[3];
 a[0] = 1;    // Undefined Behavior, subscripting  converts a to a pointer
 ```
@@ -1286,6 +1287,8 @@ Reviewers: svoboda
 
 ### 88\. The #include preprocessing directive that results after expansion does not match one of the two header name forms (6.10.3).
 
+Note: The following code compiles on Clang 15, but not newer versions.
+
 ``` c
 // File: config.h
 #define VALUE 42
@@ -1293,7 +1296,6 @@ Reviewers: svoboda
 
 ``` c
 // File: main.c
-// Note: Compiles on Clang 15, but not newer versions.
 
 #include <stdio.h>
 
@@ -1387,9 +1389,9 @@ Reviewers: svoboda, UBSG
 
 ### 94\. The result of the preprocessing operator ## is not a valid preprocessing token (6.10.5.4).
 
-``` c
-// Note: Compiles with clang-15 -std=c2x -fms-extensions -Wno-error=invalid-token-paste
+Note: The following code compiles with clang-15 -std=c2x -fms-extensions -Wno-error=invalid-token-paste
 
+``` c
 // ## tries to glue '.' and the member name into one token.
 #define GET(obj, member) obj.##member
 
@@ -2199,9 +2201,9 @@ Reviewers: svoboda
 
 ### 141\. The type parameter to the va\_arg macro does not name an object type (7.16.2.2).
 
-``` c
-// Note: Compiles on GCC 11, but not with newer versions of GCC or Clang
+Note: The following code compiles on GCC 11, but not with newer versions of GCC or Clang
 
+``` c
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -2356,10 +2358,9 @@ Reviewers: svoboda
 
 ### 149\. The member-designator parameter of an offsetof macro is an invalid right operand of the . operator for the type parameter, or designates a bit-field (7.21).
 
-``` c
-// Note: This will only compile on a hypothetical platform 
-// that allows invalid member-designator parameters in offset macros:
+Note: The following code will only compile on a hypothetical platform that allows invalid member-designator parameters in offset macros:
 
+``` c
 typedef struct st {
   int num1;
   int num2;
@@ -3231,8 +3232,9 @@ Reviewers: svoboda
 
 ### 204\. Arguments for generic parameters of a type-generic macro are such that neither \<math.h> and \<complex.h> define a function whose generic parameters have the determined corresponding real type (7.27).
 
+Note: The following code compiles on Clang 19, but not on GCC 14.
+
 ``` c
-// Note: Compiles on Clang 19, but not on GCC 14.
 // Depends on _Float32 and the extended floating-point types
 _Float32 f = 2.0;
 long double d = 3.0;
