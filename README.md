@@ -16,6 +16,12 @@ This document was created in late 2021 in the Undefined Behavior Study Group (UB
 
 It was first presented to WG14 in the Fall 2024 meeting in Minneapolis.
 
+### December 2026 commit & notes
+
+ *  Astra & Claude (Opus 5.6) have reviewed the documents and we accepted most of their suggestions.
+ * Claude Opus has replaced almost all the 'hypothetical examples' with ones that do compile in GCC or Clang
+ * Comments about compiler idiosyncracies go outside code
+
 ### August 2025 commit & notes
 
 Brief introduction
