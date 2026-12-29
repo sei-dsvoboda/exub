@@ -19,6 +19,19 @@ The format of this document is is:
  * Undefined Behavior Definition (taken from Annex J.2)
  * Example(s)
 
+### Error Handling
+
+Proper error handling is a controversial subject, and many applications and libraries provide their own idiosyncratic error handling mechanisms.  When code examples detect that an error condition might have occurred, and handling that error condition is not endemic to the example itself, we will use the comment: `// Handle Error` . This comment implies that the error is somehow addressed, so that the code does not fall through. The comment indicates that the code may trap, or resolve the error somehow. For example:
+
+``` c
+char *str = malloc(10);
+if (str == NULL) {
+  // Handle Error
+}
+
+/* ... str can not be NULL here. Work with str... */
+```
+
 ## Extraction
 
 The code examples in this document can be extracted to invidious C files using the code from [the following repository](https://github.com/sei-svishnubhatla/markdown-code-extractor/tree/main).
