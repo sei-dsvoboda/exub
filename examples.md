@@ -304,21 +304,7 @@ Reviewers: svoboda
 
 ### 13\. A non-value representation is produced by a side effect that modifies any part of the object using an lvalue expression that does not have character type (6.2.6.1).
 
-``` c
-union {
-  bool b;
-  unsigned short s;
-} u;
-
-void func(void) {
-  u.b = true;
-  u.s = 0x0202;  // Undefined Behavior 
-  // if this produces a non-value representation of bool in u.b
-  // Reading u.b now would be UB#12.
-}
-```
-
-Reviewers: svoboda
+Note: This may be a Ghost UB given UB#12.
 
 ### 14\. Two declarations of the same object or function specify types that are not compatible (6.2.7).
 
@@ -603,14 +589,14 @@ Reviewers: svoboda
 ### 35\. An exceptional condition occurs during the evaluation of an expression (6.5.1).
 
 ``` c
-#include <stdio.h>
+#include <limits.h>
 
-int add(void) {
-  int x;
-  if (scanf("%d", &x) == 1) {  // Initialize x with an untrusted value, which could be INT_MAX
-    return x + 1;              // Undefined Behavior if x == INT_MAX
-  }
-  // ...
+int add(int x) {
+  return x + 1;
+}
+
+void f(void) {
+  add(INT_MAX);  // Undefined Behavior
 }
 ```
 
@@ -869,7 +855,7 @@ Reviewers: svoboda
 #include <limits.h>
 
 void func(signed long si_a, signed long si_b, unsigned int ui_b) {
-  assert(0 <= si_b && si_b < CHAR_BIT * sizeof(si_b));
+  assert(0 <= si_b && si_b < LONG_WIDTH);
   signed long result1;
   if (si_a > (LONG_MAX >> si_b)) {
     // Handle Error
@@ -877,7 +863,7 @@ void func(signed long si_a, signed long si_b, unsigned int ui_b) {
     result1 = si_a << si_b;           // Undefined Behavior if si_a < 0
   }
 
-  assert(ui_b < CHAR_BIT * sizeof(ui_b));
+  assert(ui_b < INT_WIDTH);
   unsigned int uresult2 = -1 << ui_b; // Undefined Behavior, even if ui_b == 0
 }
 ```
@@ -1067,13 +1053,14 @@ int *restrict a;
 int *restrict b;
 int c[2];
 
-int main(void) {
+int func(void) {
   c[0] = 17;
   c[1] = 18;
   a = &c[0];
   b = &c[1];
-  a = b;      // Undefined Behavior
-  // ...
+  a = b;   // Assignment between restricted pointers
+           // associated with the same block
+  *a = 42; // Undefined Behavior
 }
 ```
 
@@ -1207,13 +1194,10 @@ Ghost UB [N3246](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3346.pdf)
 ### 80\. The initializer for an aggregate or union, other than an array initialized by a string literal, is not a brace-enclosed list of initializers for its elements or members (6.7.11).
 
 ``` c
-struct P {
-  int i1, i2;
-};
-
-struct P p = (struct P){1, 2};   // Undefined Behavior
-int a[3]   = (int[3]){1, 2, 3};  // Undefined Behavior
-char s[]   = ("abc");            // Undefined Behavior
+int a[3] = {1, 2, 3};          // OK
+int b[3] = (int[3]){1, 2, 3};  // Undefined Behavior
+char s[] = "abc";              // OK
+char t[] = ("abc");            // Undefined Behavior
 ```
 
 Reviewers: svoboda
@@ -1377,7 +1361,8 @@ void func(const char *src) {
   }
   memcpy(dest, src,
     #ifdef PLATFORM1
-      12  // Undefined Behavior, if memcpy() defined as macro
+    // Undefined Behavior, if memcpy() defined as macro
+      12
     #else
       24
     #endif
@@ -1748,15 +1733,7 @@ void f1(void) {
   if (locale == NULL) {
     return;
   }
-
-  char *cats[8];
-  char *sep = locale;
-  cats[0] = locale;
-
-  for (int i = 1; i < 8 && (sep = strstr(sep, ":")) != NULL; ++i) {
-    *sep = '\0';   // Undefined Behavior
-    cats[i] = ++sep;
-  }
+  locale[0] = 'X';  // Undefined Behavior
 }
 ```
 
@@ -1923,6 +1900,14 @@ Reviewers: svoboda
 
 ### 129\. A signal handler returns when the signal corresponded to a computational exception (7.14.2.1).
 
+See UB#130.
+
+Cite: CERT C Rule: SIG35-C, 1st NCCE
+
+Reviewers: svoboda
+
+### 130\. A signal handler called in response to SIGFPE, SIGILL, SIGSEGV, or any other implementation-defined value corresponding to a computational exception returns (7.14.2.1).
+
 ``` c
 #include <signal.h>
 
@@ -1938,14 +1923,6 @@ int main(void) {
   return 0;
 }
 ```
-
-Cite: CERT C Rule: SIG35-C, 1st NCCE
-
-Reviewers: svoboda
-
-### 130\. A signal handler called in response to SIGFPE, SIGILL, SIGSEGV, or any other implementation-defined value corresponding to a computational exception returns (7.14.2.1).
-
-See UB#129.
 
 Cite: CERT C Rule SIG35-C 1st NCCE 12.4.1
 
@@ -1998,6 +1975,7 @@ char *err_msg;
 
 void handler(int signum) {
   if ((strcpy(err_msg, "SIGINT detected.")) == err_msg){ // Undefined Behavior
+      // in both accessing err_msg and invoking strcpy()
     // ...
   }
 }
@@ -2027,32 +2005,24 @@ Reviewers: svoboda
 
 ``` c
 #include <signal.h>
-#include <stdlib.h>
-#include <stdio.h>
 #include <errno.h>
 
-typedef void (*pfv)(int);
+volatile sig_atomic_t failed = 0;
 
 void handler(int signum) {
-  pfv old_handler = signal(signum, SIG_DFL);
-  if (old_handler == SIG_ERR) {
-    if (errno != 0) {  // Undefined Behavior
-      // ...
-    }
-    // Handle Error
+  if (signal(signum, SIG_DFL) == SIG_ERR) {
+    failed = 1;
   }
 }
 
-int main(void) {
-  pfv old_handler = signal(SIGINT, handler);
-  if (old_handler == SIG_ERR) {
-    perror("SIGINT handler");
-    // Handle Error
+void f(void) {
+  if (signal(SIGINT, handler) == SIG_ERR) {
+    return;
   }
 
-  // Main code loop
+  while (!failed) {}  // Wait for external SIGINT signal
 
-  return EXIT_SUCCESS;
+  int e = errno;      // Undefined Behavior
 }
 ```
 
@@ -2658,16 +2628,15 @@ void f(int unused, ...) {
   va_list args;
   va_start( args, unused);
 
-  static_assert(sizeof(unsigned long long) > sizeof(unsigned int));
-
-  static unsigned long long size = (unsigned long long) INT_MAX + 1U;
-
-  // This assumes that SIZE_MAX > 2*size
-  char *format_string = malloc(size*2 + 1); // will be "%c%c%c..."
+  static_assert(SIZE_MAX / 2 > INT_MAX);
+  size_t size = (size_t)INT_MAX + 1u;
+  char *format_string = malloc(2 * size + 1);
   if (format_string == NULL) {
-    // Handle Error
+    va_end(args);
+    return;
   }
-  for (unsigned long long i = 0; i < size; ++i) {
+
+  for (size_t i = 0; i < size; ++i) {
     format_string[2 * i] = '%';
     format_string[2 * i + 1] = 'c';
   }
@@ -2845,21 +2814,13 @@ Reviewers: svoboda
 ### 181\. The fsetpos function is called to set a position that was not returned by a previous successful call to the fgetpos function on a stream associated with the same file (7.23.9.3).
 
 ``` c
-FILE *opener(const char *filename) {
+  // Assume a and b are associated with distinct files.
+void f(FILE *a, FILE *b) {
   fpos_t offset;
-  if (filename == NULL) {
-    // ...
+
+  if (fgetpos(a, &offset) == 0) {
+    fsetpos(b, &offset);  // Undefined Behavior
   }
-
-  FILE *file = fopen(filename, "r");
-  if (file == NULL) {puts("Can't open file\n"); abort();}
-
-  memset(&offset, 0, sizeof(offset));
-  if (fsetpos(file, &offset) != 0) {  // Undefined Behavior
-    // ...
-  }
-
-  return file;
 }
 ```
 
@@ -2940,12 +2901,8 @@ void exit1(void) {
 }
 
 void exit2(void) {
-  extern int some_condition;
-  if (some_condition) {
-    // More cleanup code ...
-    exit(0);  // Undefined Behavior when invoked within exit()
-  }
-  return;
+  // More cleanup code ...
+  exit(0);  // Undefined Behavior when invoked within exit()
 }
 
 int main(void) {
@@ -3128,12 +3085,16 @@ char str[50];
 wchar_t wstr[50];
 memset(wstr, 0, sizeof(wstr));
 int counter = 0;
-if (setlocale(LC_ALL, "HYPO") != NULL) {      // Use hypothetical encoding
+if (setlocale(LC_ALL, "HYPO") != NULL) {         // Use hypothetical encoding
   // Suppose standard input contains the single line: ↑□X□Y↓
-  fgets(str, sizeof(str), stdin);             // str == "↑□X□Y↓"
-  counter += mbtowc(wstr, str, 4);            // wstr == "□X", upper state
-  setlocale(LC_CTYPE, "C");                   // state changed
-  counter += mbtowc(wstr, &str[counter], 4);  // Undefined Behavior
+  if (fgets(str, sizeof(str), stdin) == NULL) {  // str == "↑□X□Y↓"
+    // Handle Error
+  }
+  counter += mbtowc(wstr, str, 4);               // wstr == "□X", upper state
+  if (setlocale(LC_CTYPE, "C") != NULL) {        // state changed
+    // Handle Error
+  }
+  counter += mbtowc(wstr, &str[counter], 4);     // Undefined Behavior
 }
 ```
 
@@ -3173,11 +3134,10 @@ Reviewers: svoboda, j.myers
 
 ``` c
 char src[] = "This is a test";
-const size_t string_size = strlen(src);            // Oops, one too small!
-char dest[string_size];
-size_t length = strxfrm(dest, src, string_size);
-if (length >= string_size) {
-  fprintf(stderr,"Transform error on %s\n", dest); // Undefined Behavior
+char dest[1];
+size_t n = strxfrm(dest, src, sizeof dest);
+if (n >= sizeof dest) {  // oops, should be <!
+  putchar(dest[0]);      // Undefined Behavior
 }
 ```
 
@@ -3379,26 +3339,32 @@ Reviewers: svoboda, j.myers
 ### 211\. The thread passed to thrd\_detach or thrd\_join was previously detached or joined with another thread (7.28.5.3, 7.28.5.6).
 
 ``` c
-#include <stddef.h>
 #include <threads.h>
+#include <stdatomic.h>
 
-int thread_func(void *arg) {
-  // Do work ...
-  thrd_detach(thrd_current());
+atomic_bool done = false;
+
+int worker(void *arg) {
+  while (!done) {
+    // Do work ...
+  }
   return 0;
 }
 
-int main(void) {
+void f(void) {
   thrd_t t;
 
-  if (thrd_success != thrd_create(&t, thread_func, NULL)) {
+  if (thrd_create(&t, worker, NULL) != thrd_success) {
+    // Handle Error
+  }
+  if (thrd_detach(t) != thrd_success) {
+    // Handle Error
+  }
+  if (thrd_join(t, NULL) != thrd_success) {  // Undefined Behavior
     // Handle Error
   }
 
-  if (thrd_success != thrd_join(t, 0)) {  // Undefined Behavior
-    // Handle Error
-  }
-  return 0;
+  done = true;
 }
 ```
 
@@ -3484,13 +3450,13 @@ struct tm *now = NULL;
 int how_soon_is_now(void *) {
   time_t n1;
   if ((time_t) -1 == time(&n1)) {
-    // Handle Error
+    return 0;
   }
   now = localtime(&n1);
   if (now == NULL) {
-    // Handle Error
+    return 0;
   }
-  return 0;
+  return 1;
 }
 
 int main(void) {
@@ -3502,6 +3468,9 @@ int main(void) {
   int retval;
   if (thrd_success != thrd_join(thr, &retval)) {
     // Handle Error
+  }
+  if (!retval) {
+    // Handle Error propagated from how_soon_is_now()
   }
 
   char buf[1024];
@@ -3613,14 +3582,17 @@ See UB#195 for background on LC\_CTYPE categories.
 #include <wctype.h>
 #include <locale.h>
 
-int f(wint_t wc) {
-  const char *loc = setlocale(LC_CTYPE, "");
-  if (loc == NULL || strcmp(loc, "C") == 0) {
-    return 0;                   // Example requires a locale other than "C"
+void f(void) {
+  // Assume C.UTF-8 is supported and distinct from C.
+  if (setlocale(LC_CTYPE, "C.UTF-8") == NULL) {
+    return;
   }
   wctype_t alpha = wctype("alpha");
-  setlocale(LC_CTYPE, "C");     // state changed
-  return iswctype(wc, alpha);   // Undefined Behavior
+
+  if (setlocale(LC_CTYPE, "C") == NULL) {
+    return;
+  }
+  iswctype(L'A', alpha);  // Undefined Behavior
 }
 ```
 
