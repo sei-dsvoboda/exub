@@ -214,8 +214,8 @@ void innocuous(void) {
 int main(void) {
   dont_do_this();
   innocuous();
-  if (p == NULL) { // Undefined Beheavior, even though p not dereferenced
-    puts(p);  // On some platforms, this prints "Surprise, surprise"
+  if (p != NULL) { // Undefined Beheavior, even though p not dereferenced
+    puts(p);       // On some platforms, this prints "Surprise, surprise"
   }
   return EXIT_SUCCESS;
 }
@@ -256,7 +256,7 @@ void f(size_t n) {
   int *a = malloc(n * sizeof(int));
   if (a != NULL) {
     for (size_t i = 0; i != n; ++i) {
-      a[i] = a[i] ^ a[i]; // Undefined Behavior
+      a[i] = a[i] ^ a[i]; // Undefined Behavior if a[i] has non-value representation
     }
     // ...
     free(a);
@@ -392,7 +392,7 @@ Ghost UB [N3409](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3409.pdf)
 void f(void) {
   int x = 0;
   unsigned int number = (unsigned int)&x;
-  // Undefined Behavior if converted result is not < UINT_MAX
+  // Undefined Behavior if the conversion result cannot be represented as an unsigned int.
 }
 ```
 
@@ -488,7 +488,7 @@ Reviewers: svoboda, UBSG, dave.banham
 // File: bash/bashline.h
 
 extern char *bash_groupname_completion_function(const char *, int);
-// Undefined Behavior, the identifier exceeds 31 characters
+// Identifier exceeds 31 characters
 ```
 
 ``` c
@@ -566,7 +566,7 @@ Reviewers: svoboda
 int add(void) {
   int x;
   if (scanf("%d", &x) == 1) {  // Initialize x with an untrusted value, which could be INT_MAX
-    return x + 1;     // Undefined Behavior
+    return x + 1;              // Undefined Behavior if x == INT_MAX
   }
   // ...
 }
@@ -579,6 +579,9 @@ Reviewers: svoboda
 ### 36\. An object has its stored value accessed other than by an lvalue of an allowable type (6.5.1).
 
 ``` c
+static_assert(_Alignof(float) <= _Alignof(int));
+static_assert(sizeof(float) >= sizeof(int));
+
 void func(void) {
   alignas(int) float f = 0.0f;
   int *ip = (int *)&f;
@@ -743,7 +746,7 @@ void func(void) {
 
   /* Increment next_num_ptr as array fills */
 
-  free_elements = &end - next_num_ptr;
+  free_elements = &end - next_num_ptr;  // Undefined Behavior
 }
 ```
 
@@ -777,8 +780,8 @@ Reviewers: svoboda
 #include <stdlib.h>
 #include <stddef.h>
 
-static_assert(sizeof(size_t) == sizeof(ptrdiff_t));
-size_t size = 1 + (SIZE_MAX / 2);
+static_assert(SIZE_MAX > PTRDIFF_MAX);
+size_t size = (size_t)PTRDIFF_MAX + 1;
 char *x = malloc(size);
 assert(x != NULL);
 char *start = x;
@@ -810,6 +813,7 @@ Reviewers: svoboda
 #include <inttypes.h>
 
 void func(signed long si_a, signed long si_b, unsigned int ui_b) {
+  assert(0 <= si_b && si_b < CHAR_BIT * sizeof(si_b));
   signed long result1;
   if (si_a > (LONG_MAX >> si_b)) {
     // Handle Error
@@ -817,6 +821,7 @@ void func(signed long si_a, signed long si_b, unsigned int ui_b) {
     result1 = si_a << si_b;  // Undefined Behavior if si_a or si_b < 0
   }
 
+  assert(ui_b < CHAR_BIT * sizeof(ui_b));
   unsigned int uresult2 = -1 << ui_b; // Undefined Behavior if ui_b != 0
 }
 ```
@@ -854,6 +859,7 @@ union {
     } a;
     struct S b;
 } u;
+static_assert(offsetof(union U, a.s) < sizeof(struct S));
 
 void func(void) {
   // Initialize u.a
@@ -908,6 +914,8 @@ struct S {
   size_t len;
   char buf[];  // Flexible array member
 };
+static_assert(sizeof(struct S) == offsetof(struct S, buf));
+
 
 const char *find(const struct S *s, int c) {
   const char *first = s->buf;
@@ -942,15 +950,9 @@ Ghost UB [N3244](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3244.pdf)
 ### 61\. An attempt is made to modify an object defined with a const-qualified type through use of an lvalue with non-const-qualified type (6.7.4).
 
 ``` c
-const int **ipp;
-int *ip;
 const int i = 42;
-
-void func(void) {
-  ipp = &ip; // Constraint violation
-  *ipp = &i; // Valid
-  *ip = 0;   // Undefined Behavior, modifies constant i (was 42)
-}
+int *p = (int *)&i;
+*p = 0;  // Undefined Behavior
 ```
 
 Cite: CERT C Rule EXP40-C 1st NCCE 4.9.1
@@ -960,22 +962,9 @@ Reviewers: svoboda
 ### 62\. An attempt is made to refer to an object defined with a volatile-qualified type through use of an lvalue with non-volatile-qualified type (6.7.4).
 
 ``` c
-#include <stdio.h>
-
-void func(void) {
-  static volatile int **ipp;
-  static int *ip;
-  static volatile int i = 0;
-
-  printf("i = %d.\n", i);
-
-  ipp = &ip;          // May produce a warning
-  ipp = (int **) &ip; // Construct violation, may produce a warning
-  *ipp = &i;          // Valid
-  if (*ip != 0) {     // Undefined Behavior
-    // ...
-  }
-}
+volatile int i = 42;
+int *p = (int *)&i;
+int x = *p;  // Undefined Behavior
 ```
 
 Cite: CERT C Rule EXP32-C 1st NCCE 4.2.1
@@ -1090,6 +1079,7 @@ void func(int size) {
 
 int g(void) {
   func( getc(stdin)); // could be EOF (< 0)
+  // ...
 }
 ```
 
@@ -1486,7 +1476,7 @@ Reviewers: svoboda
 
 ``` c
 // Includes declaration: void *malloc(size_t size)
-#include <stdlib.h>
+#include <stddef.h>
 
 static void *malloc(size_t nbytes); // Undefined Behavior
 ```
@@ -1658,7 +1648,7 @@ Reviewers: svoboda
 #pragma STDC FENV_ACCESS ON
 
 if (1 & ~FE_ALL_EXCEPT) {
-  fetestexcept(1);         // Undefined Behavior
+  fetestexcept(1);         // Undefined Behavior if 1 not valid exception mask
 }
 ```
 
@@ -1703,17 +1693,19 @@ Reviewers: svoboda
 ``` c
 void f1(void) {
   char *locale = setlocale(LC_ALL, 0);
-  if (locale != NULL) {
-    char *cats[8];
-    char *sep = locale;
-    cats[0] = locale;
-    int i;
+  if (locale == NULL) {
+    return;
+  }
 
-    if (sep) {
-      for (i = 0; (sep = strstr(sep, ":")) && i < 8; ++i) {
-        *sep = '\0';   // Undefined Behavior
-        cats[i] = ++sep;
-      }
+  char *cats[8];
+  char *sep = locale;
+  cats[0] = locale;
+  int i;
+
+  if (sep) {
+    for (i = 0; (sep = strstr(sep, ":")) && i < 8; ++i) {
+      *sep = '\0';   // Undefined Behavior
+      cats[i] = ++sep;
     }
   }
 }
@@ -2033,6 +2025,7 @@ Reviewers: svoboda
 #include <signal.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <errno.h>
 
 typedef void (*pfv)(int);
 
@@ -2040,7 +2033,7 @@ void handler(int signum) {
   pfv old_handler = signal(signum, SIG_DFL);
   if (old_handler == SIG_ERR) {
     if (errno != 0) {  // Undefined Behavior
-      perror("SIGINT handler");
+      puts("handler error\n");
     }
     // Handle Error
   }
@@ -2076,7 +2069,7 @@ int main(void) {
   if (signal(SIGINT, handler) == SIG_ERR) {
     // Handle Error
   }
-  // ...
+  // ... Wait for signal
 }
 ```
 
@@ -2268,10 +2261,12 @@ Reviewers: svoboda
 ``` c
 #include <stdarg.h>
 #include <stdio.h>
+#include <assert.h>
 
 int print_string(va_list *ap) {
+  
   char* name = va_arg(*ap, char*);  // Undefined Behavior
-  // if next arg is (int) 0 and sizeof(int) != sizeof(char*)
+                                    // if next arg is (int) 0
 
   if (name != NULL) {
     printf("Name: %s\n", name);
@@ -2405,7 +2400,8 @@ Reviewers: svoboda, myers
 ### 150\. The argument in an instance of one of the integer-constant macros is not a decimal, octal, or hexadecimal constant, or it has a value that exceeds the limits for the corresponding type (7.22.5).
 
 ``` c
-unsigned char i = UINT8_C(0x123); // Undefined Behavior iff uint8_t is exactly 8 bits.
+static_assert(8 == sizeof(uint_least8_t) * CHAR_BIT);
+unsigned char i = UINT8_C(0x123); // Undefined Behavior, depends on uint_least8_t
 ```
 
 Reviewers: svoboda, j.myers
@@ -2545,11 +2541,11 @@ Reviewers: svoboda
 #include <stdio.h>
 #include <locale.h>
 
-setlocale(LC_ALL, "UTF-8");
-
-// In UTF-8: the Euro symbol == '€' == U+20AC == \xE2 \x82 \xAC == \342 \202 \254
-const char s[] = {'\xE2', '\0'};  // invalid UTF-8
-printf(s);   // Undefined Behavior in UTF-8 locale
+if (setlocale(LC_ALL, "UTF-8") != NULL) {
+  // In UTF-8: the Euro symbol == '€' == U+20AC == \xE2 \x82 \xAC == \342 \202 \254
+  const char s[] = {'\xE2', '\0'};  // invalid UTF-8
+  printf(s);   // Undefined Behavior in UTF-8 locale
+}
 ```
 
 Reviewers: svoboda, UBSG, j.myers
@@ -2690,7 +2686,7 @@ void f(int unused, ...) {
   format_string[2*size] = '\0';
 
   vscanf(format_string, args);    // Undefined Behavior
-  va_end();
+  va_end(args);
 }
 ```
 
@@ -2714,7 +2710,8 @@ Reviewers: svoboda
 
 ``` c
 char buf[BUF_LENGTH];
-fscanf(stdin, "%s", buf);  // Undefined Behavior if strlen(input) >= BUF_LENGTH
+fscanf(stdin, "%s", buf);  // Undefined Behavior if 
+       // the matched sequence contains at least BUF_LENGTH characters.
 ```
 
 Cite: TS17961 5.40 \[taintformatio\] EXAMPLE 1
@@ -2727,11 +2724,12 @@ Reviewers: svoboda
 #include <stdio.h>
 #include <locale.h>
 
-setlocale(LC_ALL, "UTF-8");
-// In UTF-8: the Euro symbol == '€' == U+20AC == \xE2 \x82 \xAC == \342 \202 \254
-const char invalid[] = {'\xE2', '\0'};  // invalid UTF-8
-wchar_t wc;
-sscanf(invalid, "%lc", &wc);  // Undefined Behavior
+if (setlocale(LC_ALL, "UTF-8") != NULL) {
+  // In UTF-8: the Euro symbol == '€' == U+20AC == \xE2 \x82 \xAC == \342 \202 \254
+  const char invalid[] = {'\xE2', '\0'};  // invalid UTF-8
+  wchar_t wc;
+  sscanf(invalid, "%lc", &wc);  // Undefined Behavior
+}
 ```
 
 Reviewers: svoboda, j.myers
@@ -2758,9 +2756,9 @@ void f(int first, ...) {
   va_list args;
   va_start( args);
   vprintf("Hello, %s\n", args);                  // OK
-  va_end(args);
   printf("First arg is %d\n", first);
-  printf("Remaining arg is %p\n", (void*) args); // Undefined Behavior
+  printf("Remaining arg is %p\n", (void*) args); // Undefined Behavior if args is pointer
+  va_end(args);
 }
 ```
 
@@ -2773,8 +2771,9 @@ const int buf_size = 100;
 char buf[buf_size];
 FILE *f = fopen("foo", "r");
 if (f == NULL) {puts("Can't open file\n"); abort();}
-fgets( buf, buf_size, f);       // Oops, no check for failure!
-printf("Buf is now %s\n", buf); // Undefined Behavior if fgets() returned NULL
+if (fgets(buf, sizeof buf, f) == NULL && ferror(f)) {
+  printf("Buf is now %s\n", buf);  // Undefined Behavior
+}
 ```
 
 Reviewers: svoboda
@@ -2813,7 +2812,7 @@ const int buf_size = 125;
 char buffer[buf_size];
 size_t elements = fread( buffer, 1, buf_size, f); 
 printf("Read %zu elements\n", elements);
-if (elements < buf_size) {   // uh-oh, error
+if (ferror(f)) {
   long pos = ftell( f);   // Undefined Behavior if fread() had error
   printf("File is at %ld position \n", pos);
 }
@@ -2832,9 +2831,9 @@ for (size_t i = 0; i < buf_size; i++) {
   buffer[i] = 0;
 }
 size_t elements = fread( buffer, sizeof(wchar_t), buf_size, f);
-printf("%lu elements read\n", elements);
+printf("%zu elements read\n", elements);
 if (elements < buf_size) { // hmmm, less elements read than expected
-  printf("Possible partial element read is %.02x, %c\n", buffer[elements], buffer[elements]);
+  printf("Possible partial element read is %.02lx, %lc\n", buffer[elements], buffer[elements]);
   // Undefined Behavior if buffer has partially-read character
 }
 ```
@@ -3063,8 +3062,8 @@ int main(void) {
   puts("before system()");
   fflush(stdout);
 
+  // Kill the shell's parent process, which should be this program.
   int status = system("kill -KILL $PPID"); // Undefined Behavior
-  // The shell kills its parent process, which is this program.
 
   printf("after system(), status = %d\n", status);
   return 0;
@@ -3138,12 +3137,13 @@ char str[50];
 wchar_t wstr[50];
 memset(wstr, 0, sizeof(wstr));
 int counter = 0;
-setlocale(LC_CTYPE, "HYPO");                // Use hypothetical encoding
-// Suppose standard input contains the single line: ↑□X□Y↓
-fgets(str, sizeof(str), stdin);             // str == "↑□X□Y↓"
-counter += mbtowc(wstr, str, 4);            // wstr == "□X", upper state
-setlocale(LC_CTYPE, "C");                   // state changed
-counter += mbtowc(wstr, &str[counter], 4);  // Undefined Behavior
+if (setlocale(LC_ALL, "HYPO") != NULL) {      // Use hypothetical encoding
+  // Suppose standard input contains the single line: ↑□X□Y↓
+  fgets(str, sizeof(str), stdin);             // str == "↑□X□Y↓"
+  counter += mbtowc(wstr, str, 4);            // wstr == "□X", upper state
+  setlocale(LC_CTYPE, "C");                   // state changed
+  counter += mbtowc(wstr, &str[counter], 4);  // Undefined Behavior
+}
 ```
 
 Reviewers: svoboda, j.myers
@@ -3181,9 +3181,9 @@ Reviewers: svoboda, j.myers
 
 ``` c
 char src[] = "This is a test";
-const int string_size = strlen(src);                // Oops, one too small!
+const size_t string_size = strlen(src);            // Oops, one too small!
 char dest[string_size];
-int length = strxfrm(dest, src, string_size);
+size_t length = strxfrm(dest, src, string_size);
 if (length >= string_size) {
   fprintf(stderr,"Transform error on %s\n", dest); // Undefined Behavior
 }
@@ -3199,7 +3199,7 @@ Reviewers: svoboda
 
 int bar(void *) {
   char *t = strtok(NULL, "#,"); // Undefined Behavior
-  return t[0];
+  return t ? t[0] : -1;
 }
 
 int main() {
@@ -3213,7 +3213,6 @@ int main() {
     // Handle Error
   }
 
-  int retval;
   if (thrd_success != thrd_join(thr, &retval)) {
     // Handle Error
   }
@@ -3257,8 +3256,8 @@ Reviewers: svoboda, j.myers
 
 double x = 1.0;
 long long n = 4294967299;   // 2^32 + 3: does not fit in a 32-bit int
-double r = ldexp(x, n);   // Undefined Behavior
-// ldexp(double, int) is selected, but n is a long long.
+double r = ldexp(x, n);     // Undefined Behavior
+// ldexp(double, int) is selected, but n is an incompatible type.
 printf("ldexp(1.0, 2^32 + 3) = %g\n", r);
 ```
 
@@ -3320,10 +3319,6 @@ Reviewers: svoboda
 #include <threads.h>
 
 mtx_t m;
-if (mtx_init(&m, mtx_plain) != thrd_success) {
-  // Handle Error
-}
-
 if (thrd_success != mtx_init(&m, mtx_plain)) {
   // Handle Error
 }
@@ -3460,7 +3455,7 @@ Reviewers: svoboda, j.myers
 #include <threads.h>
 
 int func(void *) {
-  tss_t key;         // Assume no implicit initializatrion by tss_create()
+  tss_t key = {};
   static char str[] = "Hello";
   tss_set(key, str); // Undefined Behavior
   return 0;
@@ -3548,11 +3543,12 @@ Reviewers: svoboda
 #include <wchar.h>
 #include <locale.h>
 
-setlocale(LC_ALL, "UTF-8");
-// In UTF-8: the Euro symbol == '€' == U+20AC == \xE2 \x82 \xAC == \342 \202 \254
-const char invalid[] = {'\xE2', '\0'};   // invalid UTF-8
-fwprintf(stdout, L"The string is %s\n", invalid);
-// Undefined Behavior in UTF-8 locale
+if (setlocale(LC_ALL, "UTF-8") != NULL) {
+  // In UTF-8: the Euro symbol == '€' == U+20AC == \xE2 \x82 \xAC == \342 \202 \254
+  const char invalid[] = {'\xE2', '\0'};   // invalid UTF-8
+  fwprintf(stdout, L"The string is %s\n", invalid);
+  // Undefined Behavior in UTF-8 locale
+}
 ```
 
 Reviewers: svoboda, j.myers
@@ -3595,10 +3591,11 @@ Reviewers: svoboda
 ### 219\. The value of an argument of type wint\_t to a wide character classification or case mapping function is neither equal to the value of WEOF nor representable as a wchar\_t (7.32.1).
 
 ``` c
-#include <wctype.h>
+static_assert(WINT_MAX > WCHAR_MAX);
+static_assert(WINT_MAX > WCHAR_MAX);
 
-wint_t c = WEOF == -1 ? -2 : -1;
-int flag = iswalpha(c);         // Undefined Behavior
+wint_t c = WINT_MAX;
+iswalpha(c);  // Undefined Behavior
 ```
 
 Reviewers: svoboda
